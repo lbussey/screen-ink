@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#131821">
+  <title>ScreenInk Drawing Pad</title>
+  <link rel="stylesheet" href="/pad.css">
+  <script defer src="/pad.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="brand-icon" aria-hidden="true">↗</span><h1>ScreenInk</h1></div>
+    <div class="header-actions">
+      <span id="status" class="status" role="status"><i></i><span>Connect to workstation</span></span>
+      <button id="toggle" class="toggle" type="button" hidden>Hide overlay</button>
+    </div>
+  </header>
+  <main id="pair-view">
+    <section class="pair-card" aria-labelledby="pair-heading">
+      <h2 id="pair-heading">Connect your Surface</h2>
+      <p>Enter the code shown in ScreenInk on your workstation.</p>
+      <form id="pair-form">
+        <label for="pair-code">Connection code</label>
+        <div class="pair-input">
+          <input id="pair-code" maxlength="14" placeholder="XXXXX XXXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+          <button type="submit">Connect</button>
+        </div>
+      </form>
+      <p id="pair-error" role="status"></p>
+    </section>
+  </main>
+  <main id="studio" hidden>
+    <div class="toolbar">
+      <div class="tools" role="group" aria-label="Drawing tools">
+        <button class="tool" type="button" data-tool="pen" aria-pressed="true"><span aria-hidden="true">✎</span>Pen</button>
+        <button class="tool" type="button" data-tool="line" aria-pressed="false"><span aria-hidden="true">╱</span>Line</button>
+        <button class="tool" type="button" data-tool="arrow" aria-pressed="false"><span aria-hidden="true">↗</span>Arrow</button>
+        <button class="tool" type="button" data-tool="rectangle" aria-pressed="false"><span aria-hidden="true">▭</span>Rectangle</button>
+        <button class="tool" type="button" data-tool="ellipse" aria-pressed="false"><span aria-hidden="true">◯</span>Ellipse</button>
+        <button class="tool" type="button" data-tool="text" aria-pressed="false"><span aria-hidden="true">T</span>Text</button>
+        <button class="tool" type="button" data-tool="eraser" aria-pressed="false"><span aria-hidden="true">▱</span>Eraser</button>
+      </div>
+      <div class="history" role="group" aria-label="Annotation history">
+        <button id="undo" type="button" disabled>Undo</button>
+        <button id="redo" type="button" disabled>Redo</button>
+        <button id="clear" type="button" disabled>Clear</button>
+      </div>
+    </div>
+    <div class="options">
+      <div id="color-options" class="control">
+        <label for="stroke">Ink</label>
+        <input type="color" id="stroke" value="#ff5674">
+        <div class="swatches" role="group" aria-label="Ink colors">
+          <button type="button" class="swatch red" data-color="#ff5674" aria-label="Coral" aria-pressed="true"></button>
+          <button type="button" class="swatch gold" data-color="#ffd464" aria-label="Yellow" aria-pressed="false"></button>
+          <button type="button" class="swatch mint" data-color="#61e5ad" aria-label="Mint" aria-pressed="false"></button>
+          <button type="button" class="swatch blue" data-color="#76b9ff" aria-label="Blue" aria-pressed="false"></button>
+          <button type="button" class="swatch white" data-color="#ffffff" aria-label="White" aria-pressed="false"></button>
+          <button type="button" class="swatch black" data-color="#17191f" aria-label="Black" aria-pressed="false"></button>
+        </div>
+      </div>
+      <div class="control size">
+        <label for="width" id="size-label">Width</label>
+        <input type="range" id="width" min="1" max="40" value="6">
+        <output id="width-value" for="width">6</output>
+      </div>
+      <div id="pen-options" class="control">
+        <label class="check"><input type="checkbox" id="pressure" checked>Pen pressure</label>
+      </div>
+      <div id="shape-options" class="control" hidden>
+        <label class="check"><input type="checkbox" id="filled">Fill</label>
+        <input type="color" id="fill" value="#ffd464" aria-label="Fill color" disabled>
+      </div>
+      <label id="text-options" class="control text-option" hidden>Text
+        <input id="annotation" type="text" maxlength="120" placeholder="Type, then tap to place">
+      </label>
+      <label class="control check"><input type="checkbox" id="finger">Finger drawing</label>
+    </div>
+    <section class="work-area" aria-label="Drawing pad">
+      <div id="stage">
+        <div id="surface">
+          <canvas id="canvas" aria-label="Draw here to annotate the workstation display"></canvas>
+          <p id="pad-message">Draw here</p>
+        </div>
+      </div>
+      <footer><span id="guide">Ink appears on the workstation. This pad previews the current gesture.</span><span id="resolution"></span></footer>
+    </section>
+  </main>
+</body>
+</html>
