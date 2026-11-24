@@ -11,6 +11,10 @@ const inkContext = inkCanvas.getContext("2d");
 const screenContext = screenCanvas.getContext("2d");
 const mirror = byId("mirror");
 const showScreen = byId("show-screen");
+const resetZoom = byId("reset-zoom");
+const touches = new Map();
+let zoom = 1, panX = 0, panY = 0;
+let pinch = null, touchNavigation = false;
 const palette = byId("palette");
 const dragHandle = byId("move-toolbar");
 const fullscreen = byId("fullscreen");
@@ -121,6 +125,7 @@ function fitCanvas() {
   const height = Math.max(1, Math.floor(width / ratio));
   surface.style.width = width + "px";
   surface.style.height = height + "px";
+  applyZoom(zoom, panX, panY);
   const scale = Math.min(2, window.devicePixelRatio || 1);
   const pixelsWide = Math.round(width * scale);
   const pixelsHigh = Math.round(height * scale);
@@ -129,8 +134,6 @@ function fitCanvas() {
     canvas.height = pixelsHigh;
     inkCanvas.width = pixelsWide;
     inkCanvas.height = pixelsHigh;
-    screenCanvas.width = pixelsWide;
-    screenCanvas.height = pixelsHigh;
     renderScreen();
     previewed = 0;
     renderMirroredInk(true);
@@ -142,6 +145,7 @@ function updateState(result) {
   const needsFit = !paired || result.width !== state.width || result.height !== state.height;
   if (paired && result.displayVersion !== state.displayVersion && showScreen.checked)
     clearScreen("Display changed. Turn Show screen on again.");
+  if (paired && result.displayVersion !== state.displayVersion) applyZoom(1, 0, 0);
   state = result;
   paired = true;
   online = true;
@@ -154,6 +158,10 @@ function updateState(result) {
 function renderScreen() {
   screenCanvas.hidden = !screenshot;
   surface.classList.toggle("has-screen", Boolean(screenshot));
+  const width = screenshot?.width ?? 1;
+  const height = screenshot?.height ?? 1;
+  if (screenCanvas.width !== width) screenCanvas.width = width;
+  if (screenCanvas.height !== height) screenCanvas.height = height;
   screenContext.clearRect(0, 0, screenCanvas.width, screenCanvas.height);
   if (screenshot) screenContext.drawImage(screenshot, 0, 0, screenCanvas.width, screenCanvas.height);
 }
@@ -408,7 +416,7 @@ function pointerDown(event) {
   }
   recentGesture = null;
   previewed = 0;
-  active = { pointer: event.pointerId, id, kind, color, fill, width, pressure, points: [point] };
+  active = { pointer: event.pointerId, pointerType: event.pointerType, id, kind, color, fill, width, pressure, points: [point] };
   canvas.setPointerCapture(event.pointerId);
   preview();
 }
@@ -611,13 +619,87 @@ try { mirror.checked = localStorage.getItem("screenink-mirror") === "true"; }
 catch { /* Mirroring defaults to off. */ }
 updateMirrorPreference();
 for (const op of ["undo", "redo", "clear", "toggle"]) byId(op).addEventListener("click", () => queue({ op }));
-canvas.addEventListener("pointerdown", pointerDown);
-canvas.addEventListener("pointermove", pointerMove);
-canvas.addEventListener("pointerup", event => finish(event, false));
-canvas.addEventListener("pointercancel", event => finish(event, true));
+function applyZoom(scale, x, y) {
+  zoom = scale;
+  panX = Math.max(surface.clientWidth * (1 - zoom), Math.min(0, x));
+  panY = Math.max(surface.clientHeight * (1 - zoom), Math.min(0, y));
+  surface.style.setProperty("--pad-transform", `translate(${panX}px, ${panY}px) scale(${zoom})`);
+  resetZoom.disabled = zoom === 1;
+}
+
+function touchPair() {
+  const [a, b] = touches.values();
+  const bounds = surface.getBoundingClientRect();
+  return {
+    x: (a.clientX + b.clientX) / 2 - bounds.left,
+    y: (a.clientY + b.clientY) / 2 - bounds.top,
+    distance: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY))
+  };
+}
+
+function startPinch() {
+  const pair = touchPair();
+  pinch = {
+    distance: pair.distance, scale: zoom,
+    x: (pair.x - panX) / zoom, y: (pair.y - panY) / zoom
+  };
+}
+
+resetZoom.addEventListener("click", () => applyZoom(1, 0, 0));
+canvas.addEventListener("pointerdown", event => {
+  if (event.pointerType !== "touch") {
+    if (!touchNavigation) pointerDown(event);
+    return;
+  }
+  if (active && active.pointerType !== "touch") return;
+  touches.set(event.pointerId, event);
+  if (touches.size >= 2) {
+    touchNavigation = true;
+    if (active) {
+      const pointer = active.pointer;
+      finish(null, true);
+      canvas.setPointerCapture(pointer);
+    }
+    startPinch();
+  } else if (!touchNavigation && tool !== "text") {
+    pointerDown(event);
+  }
+  canvas.setPointerCapture(event.pointerId);
+});
+canvas.addEventListener("pointermove", event => {
+  if (touches.has(event.pointerId)) {
+    touches.set(event.pointerId, event);
+    if (pinch) {
+      const pair = touchPair();
+      const scale = Math.max(1, Math.min(5, pinch.scale * pair.distance / pinch.distance));
+      applyZoom(scale, pair.x - pinch.x * scale, pair.y - pinch.y * scale);
+    }
+  }
+  pointerMove(event);
+});
+for (const type of ["pointerup", "pointercancel"]) {
+  canvas.addEventListener(type, event => {
+    const canceled = type === "pointercancel";
+    const wasTouch = touches.delete(event.pointerId);
+    if (wasTouch && touchNavigation) {
+      if (touches.size >= 2) startPinch();
+      else pinch = null;
+      if (!touches.size) touchNavigation = false;
+      return;
+    }
+    if (wasTouch && !canceled && !active && tool === "text") pointerDown(event);
+    finish(event, canceled);
+  });
+}
 canvas.addEventListener("lostpointercapture", event => finish(event, true));
 canvas.addEventListener("contextmenu", event => event.preventDefault());
-document.addEventListener("visibilitychange", () => { if (document.hidden && active) finish(null, true); });
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) return;
+  if (active) finish(null, true);
+  touches.clear();
+  pinch = null;
+  touchNavigation = false;
+});
 document.addEventListener("keydown", event => {
   if (event.key === "Escape" && expanded && !document.fullscreenElement) {
     setExpanded(false);
