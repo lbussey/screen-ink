@@ -162,6 +162,7 @@ namespace ScreenInk
         internal readonly List<InkMark> History = new List<InkMark>();
         internal int HistoryPosition;
         internal InkMark Active;
+        internal long InkVersion { get; private set; }
 
         protected override bool ShowWithoutActivation { get { return true; } }
         protected override CreateParams CreateParams
@@ -201,6 +202,7 @@ namespace ScreenInk
             committed = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppPArgb);
             dirty = true;
             drawnMark = null;
+            InkVersion++;
         }
 
         internal void Commit(InkMark mark)
@@ -208,6 +210,7 @@ namespace ScreenInk
             if (HistoryPosition < History.Count) History.RemoveRange(HistoryPosition, History.Count - HistoryPosition);
             History.Add(mark);
             HistoryPosition++;
+            InkVersion++;
             if (!dirty && committed != null)
                 using (Graphics graphics = DrawingContext(committed)) mark.Draw(graphics, committed.Size);
             drawnMark = null;
@@ -215,26 +218,71 @@ namespace ScreenInk
 
         internal void Step(int direction)
         {
-            HistoryPosition = Math.Max(0, Math.Min(History.Count, HistoryPosition + direction));
             Active = null;
-            dirty = true;
+            int next = Math.Max(0, Math.Min(History.Count, HistoryPosition + direction));
+            if (next != HistoryPosition)
+            {
+                HistoryPosition = next;
+                InkVersion++;
+                dirty = true;
+            }
+        }
+
+        internal Bitmap CopyCommittedInk()
+        {
+            if (committed == null) return new Bitmap(1, 1);
+            RefreshCommittedInk();
+            return ScaleCopy(committed, 1600);
+        }
+
+        internal static Bitmap CaptureScreen(Rectangle bounds)
+        {
+            using (Bitmap capture = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppRgb))
+            {
+                using (Graphics graphics = Graphics.FromImage(capture))
+                {
+                    // SourceCopy leaves the layered ScreenInk overlay out of the background.
+                    graphics.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size, CopyPixelOperation.SourceCopy);
+                }
+                return ScaleCopy(capture, 2400);
+            }
+        }
+
+        private static Bitmap ScaleCopy(Bitmap source, int maxEdge)
+        {
+            double scale = Math.Min(1, (double)maxEdge / Math.Max(source.Width, source.Height));
+            Size size = new Size(Math.Max(1, (int)Math.Round(source.Width * scale)),
+                Math.Max(1, (int)Math.Round(source.Height * scale)));
+            Bitmap copy = new Bitmap(size.Width, size.Height, source.PixelFormat);
+            using (Graphics graphics = Graphics.FromImage(copy))
+            {
+                graphics.CompositingMode = CompositingMode.SourceCopy;
+                graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                graphics.DrawImage(source, new Rectangle(Point.Empty, size), 0, 0,
+                    source.Width, source.Height, GraphicsUnit.Pixel);
+            }
+            return copy;
+        }
+
+        private void RefreshCommittedInk()
+        {
+            if (!dirty) return;
+            int beginning = HistoryPosition - 1;
+            while (beginning >= 0 && History[beginning].Kind != "clear") beginning--;
+            using (Graphics graphics = DrawingContext(committed))
+            {
+                graphics.Clear(Color.Transparent);
+                for (int i = beginning + 1; i < HistoryPosition; i++) History[i].Draw(graphics, committed.Size);
+            }
+            dirty = false;
+            drawnMark = null;
         }
 
         internal void Render()
         {
             if (front == null || !Visible) return;
-            if (dirty)
-            {
-                int beginning = HistoryPosition - 1;
-                while (beginning >= 0 && History[beginning].Kind != "clear") beginning--;
-                using (Graphics graphics = DrawingContext(committed))
-                {
-                    graphics.Clear(Color.Transparent);
-                    for (int i = beginning + 1; i < HistoryPosition; i++) History[i].Draw(graphics, committed.Size);
-                }
-                dirty = false;
-                drawnMark = null;
-            }
+            RefreshCommittedInk();
             bool freehand = Active != null && (Active.Kind == "pen" || Active.Kind == "eraser");
             using (Graphics graphics = DrawingContext(front))
             {

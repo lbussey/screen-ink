@@ -2,9 +2,18 @@
 
 const byId = id => document.getElementById(id);
 const canvas = byId("canvas");
+const inkCanvas = byId("ink-canvas");
+const screenCanvas = byId("screen-canvas");
 const surface = byId("surface");
 const stage = byId("stage");
 const context = canvas.getContext("2d");
+const inkContext = inkCanvas.getContext("2d");
+const screenContext = screenCanvas.getContext("2d");
+const mirror = byId("mirror");
+const showScreen = byId("show-screen");
+const palette = byId("palette");
+const dragHandle = byId("move-toolbar");
+const fullscreen = byId("fullscreen");
 const tools = [...document.querySelectorAll("[data-tool]")];
 const swatches = [...document.querySelectorAll("[data-color]")];
 const widths = { ink: 6, eraser: 26, text: 34 };
@@ -19,6 +28,18 @@ let sent = false;
 let frame = 0;
 let gestureCount = 0;
 let previewed = 0;
+let recentGesture = null;
+let mirroredInk = null;
+let inkVersion = -1;
+let mirrorEpoch = 0;
+let loadingInk = false;
+let screenshot = null;
+let screenRequest = null;
+let previewEraser = null;
+let erasedPoints = 0;
+let expanded = false;
+let toolbarPosition = null;
+let drag = null;
 const random = crypto.getRandomValues(new Uint32Array(2));
 const clientId = random[0].toString(36) + "-" + random[1].toString(36);
 
@@ -36,9 +57,8 @@ function remember(value) {
   catch { /* The current tab can still connect. */ }
 }
 
-async function request(events) {
-  const abort = new AbortController();
-  const deadline = setTimeout(() => abort.abort(), 4000);
+async function request(events, raster = null, abort = new AbortController()) {
+  const deadline = setTimeout(() => abort.abort(), raster === "screen" ? 12000 : 4000);
   const headers = { Authorization: "Bearer " + token };
   try {
     const options = { headers, signal: abort.signal, cache: "no-store" };
@@ -47,9 +67,14 @@ async function request(events) {
       options.body = JSON.stringify(events);
       headers["Content-Type"] = "application/json";
     }
-    const response = await fetch(events ? "/api/events" : "/api/state", options);
+    const path = raster ? "/api/" + raster : events ? "/api/events" : "/api/state";
+    const response = await fetch(path, options);
     if (response.status === 401) return { rejected: true };
     if (!response.ok) throw new Error("HTTP " + response.status);
+    if (raster) {
+      const version = Number(response.headers.get("X-ScreenInk-Version"));
+      return { version, image: await createImageBitmap(await response.blob()) };
+    }
     return await response.json();
   } finally {
     clearTimeout(deadline);
@@ -64,12 +89,15 @@ function updateStatus(message, ready) {
 function refreshUi() {
   byId("pair-view").hidden = paired;
   byId("studio").hidden = !paired;
+  fullscreen.hidden = !paired;
   byId("toggle").hidden = !paired;
   byId("toggle").disabled = !online;
   byId("toggle").textContent = state.enabled ? "Hide overlay" : "Show overlay";
   byId("undo").disabled = !online || !state.undo;
   byId("redo").disabled = !online || !state.redo;
   byId("clear").disabled = !online || !state.hasInk;
+  showScreen.disabled = !online;
+  surface.classList.toggle("overlay-disabled", !online || !state.enabled);
   byId("resolution").textContent = state.width + " × " + state.height;
   if (!paired) updateStatus("Connect to workstation", false);
   else if (!online) updateStatus("Reconnecting", false);
@@ -99,19 +127,147 @@ function fitCanvas() {
   if (canvas.width !== pixelsWide || canvas.height !== pixelsHigh) {
     canvas.width = pixelsWide;
     canvas.height = pixelsHigh;
+    inkCanvas.width = pixelsWide;
+    inkCanvas.height = pixelsHigh;
+    screenCanvas.width = pixelsWide;
+    screenCanvas.height = pixelsHigh;
+    renderScreen();
     previewed = 0;
+    renderMirroredInk(true);
     preview();
   }
 }
 
 function updateState(result) {
   const needsFit = !paired || result.width !== state.width || result.height !== state.height;
+  if (paired && result.displayVersion !== state.displayVersion && showScreen.checked)
+    clearScreen("Display changed. Turn Show screen on again.");
   state = result;
   paired = true;
   online = true;
   if (!state.enabled && active) finish(null, true);
   refreshUi();
   if (needsFit) fitCanvas();
+  refreshMirroredInk();
+}
+
+function renderScreen() {
+  screenCanvas.hidden = !screenshot;
+  surface.classList.toggle("has-screen", Boolean(screenshot));
+  screenContext.clearRect(0, 0, screenCanvas.width, screenCanvas.height);
+  if (screenshot) screenContext.drawImage(screenshot, 0, 0, screenCanvas.width, screenCanvas.height);
+}
+
+function clearScreen(message = "") {
+  screenRequest?.abort();
+  screenRequest = null;
+  screenshot?.close();
+  screenshot = null;
+  showScreen.checked = false;
+  byId("screen-status").textContent = message;
+  renderScreen();
+}
+
+async function toggleScreen() {
+  if (!showScreen.checked || !online) {
+    clearScreen();
+    return;
+  }
+  const abort = new AbortController();
+  screenRequest = abort;
+  byId("screen-status").textContent = "Capturing screen…";
+  try {
+    const frame = await request(null, "screen", abort);
+    if (screenRequest !== abort) {
+      frame.image?.close();
+      return;
+    }
+    if (!frame.image) {
+      clearScreen("Reconnect to capture the screen.");
+      return;
+    }
+    if (frame.version !== state.displayVersion) {
+      frame.image.close();
+      clearScreen("Display changed. Turn Show screen on again.");
+      return;
+    }
+    screenshot = frame.image;
+    screenRequest = null;
+    byId("screen-status").textContent = "";
+    renderScreen();
+  } catch {
+    if (screenRequest === abort) clearScreen("Screen capture failed. Turn Show screen on to try again.");
+  }
+}
+
+function renderMirroredInk(reset = false) {
+  const mark = active || recentGesture?.mark;
+  const eraser = mirroredInk && mark?.kind === "eraser" ? mark : null;
+  if (reset || eraser !== previewEraser) {
+    inkContext.clearRect(0, 0, inkCanvas.width, inkCanvas.height);
+    if (mirroredInk) inkContext.drawImage(mirroredInk, 0, 0, inkCanvas.width, inkCanvas.height);
+    previewEraser = eraser;
+    erasedPoints = 0;
+  }
+  if (eraser && eraser.points.length > erasedPoints) {
+    inkContext.globalCompositeOperation = "destination-out";
+    drawFreehand(inkContext, eraser, erasedPoints);
+    inkContext.globalCompositeOperation = "source-over";
+    erasedPoints = eraser.points.length;
+  }
+}
+
+function replaceInk(image, version) {
+  mirroredInk?.close();
+  mirroredInk = image;
+  inkVersion = version;
+  if (recentGesture?.version != null && recentGesture.version <= inkVersion) recentGesture = null;
+  renderMirroredInk(true);
+  preview();
+}
+
+function resetMirror() {
+  mirrorEpoch++;
+  recentGesture = null;
+  replaceInk(null, -1);
+}
+
+async function refreshMirroredInk() {
+  if (!mirror.checked || !online || !state.enabled || state.inkVersion <= inkVersion) return;
+  if (!state.hasInk) {
+    replaceInk(null, state.inkVersion);
+    return;
+  }
+  if (loadingInk) return;
+  loadingInk = true;
+  const epoch = mirrorEpoch;
+  let updated = false;
+  try {
+    const frame = await request(null, "ink");
+    if (frame.image) {
+      if (epoch === mirrorEpoch && frame.version > inkVersion) {
+        replaceInk(frame.image, frame.version);
+        updated = true;
+      } else {
+        frame.image.close();
+      }
+    }
+  } catch {
+    // The next state poll retries the ink download.
+  } finally {
+    loadingInk = false;
+    if (updated || epoch !== mirrorEpoch) refreshMirroredInk();
+  }
+}
+
+function updateMirrorPreference() {
+  try { localStorage.setItem("screenink-mirror", String(mirror.checked)); }
+  catch { /* The current tab can still use the preference. */ }
+  byId("guide").textContent = mirror.checked
+    ? "The pad mirrors annotations from the workstation."
+    : "Ink appears on the workstation. This pad previews the current gesture.";
+  if (mirror.checked) refreshMirroredInk();
+  else resetMirror();
 }
 
 async function connect(value) {
@@ -168,16 +324,27 @@ async function exchange(events) {
       paired = online = false;
       active = null;
       pending.length = 0;
+      resetMirror();
+      clearScreen();
+      if (expanded) leaveFullscreen();
       remember("");
       refreshUi();
       byId("pair-error").textContent = "Enter the current code from ScreenInk.";
     } else {
+      if (recentGesture && events?.some(event => event.op === "end" && event.id === recentGesture.mark.id)) {
+        recentGesture.version = result.inkVersion;
+        if (result.inkVersion <= inkVersion) {
+          recentGesture = null;
+          preview();
+        }
+      }
       updateState(result);
     }
   } catch {
     active = null;
     pending.length = 0;
     online = false;
+    recentGesture = null;
     preview();
     refreshUi();
   } finally {
@@ -239,6 +406,8 @@ function pointerDown(event) {
     queue({ op: "end", id });
     return;
   }
+  recentGesture = null;
+  previewed = 0;
   active = { pointer: event.pointerId, id, kind, color, fill, width, pressure, points: [point] };
   canvas.setPointerCapture(event.pointerId);
   preview();
@@ -267,17 +436,25 @@ function finish(event, cancel) {
   if (cancel) queue({ op: "cancel", id: mark.id });
   else {
     const last = mark.points[mark.points.length - 1];
-    queue({ op: "end", id: mark.id, points: [sample(event, canvas.getBoundingClientRect(), mark.pressure, last[2])] });
+    const point = sample(event, canvas.getBoundingClientRect(), mark.pressure, last[2]);
+    if (mirror.checked) {
+      if (mark.kind === "pen" || mark.kind === "eraser") mark.points.push(point);
+      else mark.points[1] = point;
+      recentGesture = { mark, version: null };
+    }
+    queue({ op: "end", id: mark.id, points: [point] });
   }
   preview();
 }
 
 function preview() {
-  if (!active || active.kind !== "pen" || !previewed) context.clearRect(0, 0, canvas.width, canvas.height);
-  if (!active) { previewed = 0; return; }
-  const { color, fill, kind, points, pressure } = active;
+  renderMirroredInk();
+  const mark = active || recentGesture?.mark;
+  if (!mark || mark.kind !== "pen" || !previewed) context.clearRect(0, 0, canvas.width, canvas.height);
+  if (!mark) { previewed = 0; return; }
+  const { color, fill, kind, points } = mark;
   const scale = canvas.height / 900;
-  const width = Math.max(1, active.width * scale);
+  const width = Math.max(1, mark.width * scale);
   const position = point => [point[0] * canvas.width, point[1] * canvas.height];
   const [x, y] = position(points[0]);
   const [endX, endY] = position(points[points.length - 1]);
@@ -287,26 +464,14 @@ function preview() {
   context.lineCap = "round";
   context.lineJoin = "round";
   if (kind === "eraser") {
+    if (!active) return;
     context.strokeStyle = "#e4eefb";
     context.lineWidth = Math.max(1, scale);
     context.beginPath();
     context.arc(endX, endY, width / 2, 0, Math.PI * 2);
     context.stroke();
   } else if (kind === "pen") {
-    const weight = p => Math.max(1, pressure ? width * (.3 + p * 1.4) : width);
-    if (!previewed) {
-      context.beginPath();
-      context.arc(x, y, weight(points[0][2]) / 2, 0, Math.PI * 2);
-      context.fill();
-    }
-    for (let i = Math.max(1, previewed); i < points.length; i++) {
-      const from = points[i - 1], to = points[i];
-      context.beginPath();
-      context.lineWidth = weight((from[2] + to[2]) / 2);
-      context.moveTo(...position(from));
-      context.lineTo(...position(to));
-      context.stroke();
-    }
+    drawFreehand(context, mark, previewed);
     previewed = points.length;
   } else if (kind === "line" || kind === "arrow") {
     const dx = endX - x, dy = endY - y;
@@ -334,6 +499,99 @@ function preview() {
   }
 }
 
+function drawFreehand(target, mark, drawn) {
+  const points = mark.points;
+  const { width, height } = target.canvas;
+  const size = mark.width * height / 900;
+  const weight = p => Math.max(1, mark.pressure ? size * (.3 + p * 1.4) : size);
+  target.strokeStyle = target.fillStyle = mark.kind === "eraser" ? "#000" : mark.color;
+  target.lineCap = "round";
+  if (!drawn) {
+    target.beginPath();
+    target.arc(points[0][0] * width, points[0][1] * height, weight(points[0][2]) / 2, 0, Math.PI * 2);
+    target.fill();
+  }
+  for (let i = Math.max(1, drawn); i < points.length; i++) {
+    const from = points[i - 1], to = points[i];
+    target.beginPath();
+    target.lineWidth = weight((from[2] + to[2]) / 2);
+    target.moveTo(from[0] * width, from[1] * height);
+    target.lineTo(to[0] * width, to[1] * height);
+    target.stroke();
+  }
+}
+
+function positionToolbar(x, y) {
+  if (!expanded) return;
+  const margin = 8;
+  const root = document.documentElement;
+  const maxX = root.clientWidth - palette.offsetWidth - margin;
+  const maxY = root.clientHeight - palette.offsetHeight - margin;
+  const left = Math.max(margin, Math.min(maxX, x ?? (root.clientWidth - palette.offsetWidth) / 2));
+  const top = Math.max(margin, Math.min(maxY, y ?? margin));
+  toolbarPosition = { x: left, y: top };
+  palette.style.left = left + "px";
+  palette.style.top = top + "px";
+}
+
+function setExpanded(value) {
+  if (value === expanded) return;
+  if (active) finish(null, true);
+  expanded = value;
+  document.body.classList.toggle("expanded", value);
+  const destination = byId(value ? "floating-header" : "page-header");
+  byId("floating-header").hidden = !value;
+  destination.append(byId("header-actions"));
+  fullscreen.textContent = value
+    ? document.fullscreenElement ? "Exit full screen" : "Exit expanded view"
+    : "Full screen";
+  if (value) positionToolbar(toolbarPosition?.x, toolbarPosition?.y);
+  fitCanvas();
+  if (paired) fullscreen.focus({ preventScroll: true });
+}
+
+async function leaveFullscreen() {
+  if (document.fullscreenElement) await document.exitFullscreen();
+  else setExpanded(false);
+}
+
+async function toggleFullscreen() {
+  if (expanded) {
+    await leaveFullscreen();
+    return;
+  }
+  try {
+    if (document.fullscreenEnabled) await document.documentElement.requestFullscreen();
+  } catch { /* Use the available browser viewport if fullscreen is blocked. */ }
+  setExpanded(true);
+}
+
+fullscreen.addEventListener("click", toggleFullscreen);
+document.addEventListener("fullscreenchange", () => setExpanded(Boolean(document.fullscreenElement)));
+new ResizeObserver(() => positionToolbar(toolbarPosition?.x, toolbarPosition?.y)).observe(palette);
+window.addEventListener("resize", () => positionToolbar(toolbarPosition?.x, toolbarPosition?.y));
+dragHandle.addEventListener("pointerdown", event => {
+  if (!expanded || drag || event.button !== 0) return;
+  const box = palette.getBoundingClientRect();
+  drag = { id: event.pointerId, offsetX: event.clientX - box.left, offsetY: event.clientY - box.top };
+  dragHandle.setPointerCapture(event.pointerId);
+  event.preventDefault();
+});
+dragHandle.addEventListener("pointermove", event => {
+  if (event.pointerId === drag?.id)
+    positionToolbar(event.clientX - drag.offsetX, event.clientY - drag.offsetY);
+});
+for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+  dragHandle.addEventListener(type, event => { if (event.pointerId === drag?.id) drag = null; });
+}
+dragHandle.addEventListener("keydown", event => {
+  const direction = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key];
+  if (!direction || !toolbarPosition) return;
+  event.preventDefault();
+  const step = event.shiftKey ? 48 : 12;
+  positionToolbar(toolbarPosition.x + direction[0] * step, toolbarPosition.y + direction[1] * step);
+});
+
 byId("pair-form").addEventListener("submit", event => {
   event.preventDefault();
   connect(byId("pair-code").value);
@@ -347,6 +605,11 @@ byId("width").addEventListener("input", event => {
 });
 byId("filled").addEventListener("change", event => { byId("fill").disabled = !event.target.checked; });
 byId("annotation").addEventListener("input", refreshPrompt);
+mirror.addEventListener("change", updateMirrorPreference);
+showScreen.addEventListener("change", toggleScreen);
+try { mirror.checked = localStorage.getItem("screenink-mirror") === "true"; }
+catch { /* Mirroring defaults to off. */ }
+updateMirrorPreference();
 for (const op of ["undo", "redo", "clear", "toggle"]) byId(op).addEventListener("click", () => queue({ op }));
 canvas.addEventListener("pointerdown", pointerDown);
 canvas.addEventListener("pointermove", pointerMove);
@@ -356,6 +619,10 @@ canvas.addEventListener("lostpointercapture", event => finish(event, true));
 canvas.addEventListener("contextmenu", event => event.preventDefault());
 document.addEventListener("visibilitychange", () => { if (document.hidden && active) finish(null, true); });
 document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && expanded && !document.fullscreenElement) {
+    setExpanded(false);
+    return;
+  }
   if (!online || event.target instanceof HTMLInputElement || !(event.ctrlKey || event.metaKey)) return;
   const key = event.key.toLowerCase();
   if (key !== "z" && key !== "y") return;

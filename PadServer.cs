@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -11,6 +14,12 @@ using System.Web.Script.Serialization;
 
 namespace ScreenInk
 {
+    internal sealed class RasterFrame
+    {
+        internal long Version;
+        internal Bitmap Image;
+    }
+
     internal sealed class PadEvent
     {
         public string op { get; set; }
@@ -29,6 +38,7 @@ namespace ScreenInk
         private const int MaxBody = 65536;
         private readonly TcpListener listener;
         private readonly Func<PadEvent[], object> dispatch;
+        private readonly Func<RasterFrame> captureInk, captureScreen;
         private readonly Dictionary<string, Asset> assets = new Dictionary<string, Asset>();
         private readonly HashSet<TcpClient> clients = new HashSet<TcpClient>();
         private readonly object gate = new object();
@@ -36,9 +46,11 @@ namespace ScreenInk
         internal readonly string Token;
         internal int Port { get { return ((IPEndPoint)listener.LocalEndpoint).Port; } }
 
-        internal PadServer(int port, Func<PadEvent[], object> dispatch)
+        internal PadServer(int port, Func<PadEvent[], object> dispatch, Func<RasterFrame> captureInk, Func<RasterFrame> captureScreen)
         {
             this.dispatch = dispatch;
+            this.captureInk = captureInk;
+            this.captureScreen = captureScreen;
             byte[] secret = new byte[10];
             using (RandomNumberGenerator random = RandomNumberGenerator.Create()) random.GetBytes(secret);
             const string alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -142,10 +154,13 @@ namespace ScreenInk
 
             bool state = request[0] == "GET" && path == "/api/state";
             bool events = request[0] == "POST" && path == "/api/events";
-            if (!state && !events)
+            bool ink = request[0] == "GET" && path == "/api/ink";
+            bool screen = request[0] == "GET" && path == "/api/screen";
+            if (!state && !events && !ink && !screen)
                 return Reply(output, "404 Not Found", "text/plain", Utf8("Page not found."), keepAlive);
             if (!Matches(Get(headers, "Authorization"), "Bearer " + Token))
                 return Reply(output, "401 Unauthorized", "text/plain", Utf8("Open the current Surface link from ScreenInk."), keepAlive);
+            if (ink || screen) return SendImage(output, keepAlive, screen ? captureScreen : captureInk);
             JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = MaxBody, RecursionLimit = 12 };
             PadEvent[] items = null;
             if (events)
@@ -162,6 +177,23 @@ namespace ScreenInk
             try { result = dispatch(items); }
             catch (InvalidOperationException) { return Reply(output, "503 Service Unavailable", "text/plain", Utf8("ScreenInk is closing."), false); }
             return Reply(output, "200 OK", "application/json; charset=utf-8", Utf8(json.Serialize(result)), keepAlive);
+        }
+
+        private static bool SendImage(Stream output, bool keepAlive, Func<RasterFrame> capture)
+        {
+            RasterFrame frame;
+            try { frame = capture(); }
+            catch (InvalidOperationException) { return Reply(output, "503 Service Unavailable", "text/plain", Utf8("ScreenInk is closing."), false); }
+            if (frame == null) return Reply(output, "503 Service Unavailable", "text/plain", Utf8("The selected display could not be captured."), keepAlive);
+            byte[] body;
+            using (frame.Image)
+            using (MemoryStream encoded = new MemoryStream())
+            {
+                frame.Image.Save(encoded, ImageFormat.Png);
+                body = encoded.ToArray();
+            }
+            string version = "X-ScreenInk-Version: " + frame.Version.ToString(CultureInfo.InvariantCulture) + "\r\n";
+            return Reply(output, "200 OK", "image/png", body, keepAlive, version);
         }
 
         private static string Get(Dictionary<string, string> headers, string name)
@@ -192,12 +224,13 @@ namespace ScreenInk
             return null;
         }
 
-        private static bool Reply(Stream output, string status, string type, byte[] body, bool keepAlive)
+        private static bool Reply(Stream output, string status, string type, byte[] body, bool keepAlive, string extraHeaders = "")
         {
             string headers = "HTTP/1.1 " + status + "\r\nContent-Type: " + type + "\r\nContent-Length: " + body.Length +
                 "\r\nConnection: " + (keepAlive ? "keep-alive" : "close") +
                 "\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff" +
-                "\r\nContent-Security-Policy: default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n\r\n";
+                "\r\nContent-Security-Policy: default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n" +
+                extraHeaders + "\r\n";
             byte[] header = Encoding.ASCII.GetBytes(headers);
             output.Write(header, 0, header.Length);
             output.Write(body, 0, body.Length);

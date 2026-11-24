@@ -37,6 +37,8 @@ namespace ScreenInk
         private DateTime lastSeen, lastInk, lastNetworkCheck;
         private string problem;
         private Rectangle bounds;
+        private string displayDevice;
+        private long displayVersion;
         internal PadServer Server { get { return server; } }
 
         internal Controller(int port)
@@ -117,7 +119,12 @@ namespace ScreenInk
             RefreshDisplays();
             try
             {
-                server = new PadServer(port, items => Invoke(new Func<object>(() => Receive(items))));
+                server = new PadServer(port, items => Invoke(new Func<object>(() => Receive(items))),
+                    () => (RasterFrame)Invoke(new Func<RasterFrame>(() => new RasterFrame
+                    {
+                        Version = overlay.InkVersion,
+                        Image = overlay.CopyCommittedInk()
+                    })), () => (RasterFrame)Invoke(new Func<RasterFrame>(CaptureScreen)));
                 code.Text = "Code  " + server.Token.Insert(5, " ");
                 RefreshAddresses();
             }
@@ -184,7 +191,13 @@ namespace ScreenInk
         {
             DisplayChoice choice = displays.SelectedItem as DisplayChoice;
             if (choice == null) return;
-            bounds = choice.Screen.Bounds;
+            Rectangle selectedBounds = choice.Screen.Bounds;
+            if (bounds != selectedBounds || displayDevice != choice.Screen.DeviceName)
+            {
+                bounds = selectedBounds;
+                displayDevice = choice.Screen.DeviceName;
+                displayVersion++;
+            }
             try
             {
                 overlay.SelectDisplay(bounds);
@@ -209,6 +222,13 @@ namespace ScreenInk
             catch (System.ComponentModel.Win32Exception error) { OverlayError(error); }
         }
 
+        private RasterFrame CaptureScreen()
+        {
+            if (bounds.IsEmpty) return null;
+            try { return new RasterFrame { Version = displayVersion, Image = Overlay.CaptureScreen(bounds) }; }
+            catch (System.ComponentModel.Win32Exception) { return null; }
+        }
+
         private void OverlayError(Exception error)
         {
             problem = "Windows could not display the overlay. " + error.Message;
@@ -231,7 +251,8 @@ namespace ScreenInk
                     if (item != null) changed |= Apply(item);
             if (changed) PaintOverlay();
             UpdateControls();
-            return new { width = bounds.Width, height = bounds.Height, enabled, undo = overlay.HistoryPosition > 0, redo = overlay.HistoryPosition < overlay.History.Count,
+            return new { width = bounds.Width, height = bounds.Height, enabled, displayVersion, inkVersion = overlay.InkVersion,
+                undo = overlay.HistoryPosition > 0, redo = overlay.HistoryPosition < overlay.History.Count,
                 hasInk = overlay.HistoryPosition > 0 && overlay.History[overlay.HistoryPosition - 1].Kind != "clear" };
         }
 

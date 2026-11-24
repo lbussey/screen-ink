@@ -9,10 +9,11 @@
   <script defer src="/pad.js"></script>
 </head>
 <body>
-  <header>
+  <header id="page-header">
     <div class="brand"><span class="brand-icon" aria-hidden="true">↗</span><h1>ScreenInk</h1></div>
-    <div class="header-actions">
+    <div id="header-actions" class="header-actions">
       <span id="status" class="status" role="status"><i></i><span>Connect to workstation</span></span>
+      <button id="fullscreen" type="button" hidden>Full screen</button>
       <button id="toggle" class="toggle" type="button" hidden>Hide overlay</button>
     </div>
   </header>
@@ -31,6 +32,12 @@
     </section>
   </main>
   <main id="studio" hidden>
+    <section id="palette" aria-label="Drawing toolbar">
+      <div id="floating-header" hidden>
+        <button id="move-toolbar" type="button" aria-label="Move toolbar" title="Drag to move the toolbar, or use the arrow keys" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight">
+          <span aria-hidden="true">⠿</span>
+        </button>
+      </div>
     <div class="toolbar">
       <div class="tools" role="group" aria-label="Drawing tools">
         <button class="tool" type="button" data-tool="pen" aria-pressed="true"><span aria-hidden="true">✎</span>Pen</button>
@@ -76,10 +83,16 @@
         <input id="annotation" type="text" maxlength="120" placeholder="Type, then tap to place">
       </label>
       <label class="control check"><input type="checkbox" id="finger">Finger drawing</label>
+      <label class="control check"><input type="checkbox" id="mirror">Mirror overlay ink</label>
+      <label class="control check"><input type="checkbox" id="show-screen" aria-describedby="screen-status">Show screen</label>
+      <span id="screen-status" role="status"></span>
     </div>
+    </section>
     <section class="work-area" aria-label="Drawing pad">
       <div id="stage">
         <div id="surface">
+          <canvas id="screen-canvas" aria-hidden="true" hidden></canvas>
+          <canvas id="ink-canvas" aria-hidden="true"></canvas>
           <canvas id="canvas" aria-label="Draw here to annotate the workstation display"></canvas>
           <p id="pad-message">Draw here</p>
         </div>
