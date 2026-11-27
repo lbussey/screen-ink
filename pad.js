@@ -18,8 +18,16 @@ let pinch = null, touchNavigation = false;
 const palette = byId("palette");
 const dragHandle = byId("move-toolbar");
 const fullscreen = byId("fullscreen");
+const compactToggle = byId("compact-toggle");
+const compactItems = byId("compact-items");
+const toolbarMore = byId("toolbar-more");
+const toolbarOverflow = byId("toolbar-overflow");
+const resizeHandle = byId("toolbar-resize");
 const tools = [...document.querySelectorAll("[data-tool]")];
 const swatches = [...document.querySelectorAll("[data-color]")];
+const compactControls = [".tools", ".history", ".options", "#header-actions"]
+  .flatMap(group => [...document.querySelector(group).children])
+  .map(control => ({ control, home: control.parentElement }));
 const widths = { ink: 6, eraser: 26, text: 34 };
 const pending = [];
 let tool = "pen";
@@ -44,6 +52,10 @@ let erasedPoints = 0;
 let expanded = false;
 let toolbarPosition = null;
 let drag = null;
+let resizeDrag = null;
+let compactWidth = 740;
+const toolbarMargin = 8;
+const minimumCompactWidth = 180;
 const random = crypto.getRandomValues(new Uint32Array(2));
 const clientId = random[0].toString(36) + "-" + random[1].toString(36);
 
@@ -86,7 +98,8 @@ async function request(events, raster = null, abort = new AbortController()) {
 }
 
 function updateStatus(message, ready) {
-  byId("status").lastElementChild.textContent = message;
+  const label = byId("status").lastElementChild;
+  if (label.textContent !== message) label.textContent = message;
   byId("status").classList.toggle("live", ready);
 }
 
@@ -96,7 +109,8 @@ function refreshUi() {
   fullscreen.hidden = !paired;
   byId("toggle").hidden = !paired;
   byId("toggle").disabled = !online;
-  byId("toggle").textContent = state.enabled ? "Hide overlay" : "Show overlay";
+  const overlayLabel = state.enabled ? "Hide overlay" : "Show overlay";
+  if (byId("toggle").textContent !== overlayLabel) byId("toggle").textContent = overlayLabel;
   byId("undo").disabled = !online || !state.undo;
   byId("redo").disabled = !online || !state.redo;
   byId("clear").disabled = !online || !state.hasInk;
@@ -531,7 +545,7 @@ function drawFreehand(target, mark, drawn) {
 
 function positionToolbar(x, y) {
   if (!expanded) return;
-  const margin = 8;
+  const margin = toolbarMargin;
   const root = document.documentElement;
   const maxX = root.clientWidth - palette.offsetWidth - margin;
   const maxY = root.clientHeight - palette.offsetHeight - margin;
@@ -540,12 +554,14 @@ function positionToolbar(x, y) {
   toolbarPosition = { x: left, y: top };
   palette.style.left = left + "px";
   palette.style.top = top + "px";
+  if (toolbarOverflow.matches(":popover-open")) positionOverflow();
 }
 
 function setExpanded(value) {
   if (value === expanded) return;
   if (active) finish(null, true);
   expanded = value;
+  if (!value) setCompact(false);
   document.body.classList.toggle("expanded", value);
   const destination = byId(value ? "floating-header" : "page-header");
   byId("floating-header").hidden = !value;
@@ -557,6 +573,116 @@ function setExpanded(value) {
   fitCanvas();
   if (paired) fullscreen.focus({ preventScroll: true });
 }
+
+function setCompact(value) {
+  if (value === palette.classList.contains("compact")) return;
+  palette.classList.toggle("compact", value);
+  compactItems.hidden = resizeHandle.hidden = !value;
+  if (value) {
+    palette.style.setProperty("--compact-width", compactWidth + "px");
+    layoutCompact();
+  } else {
+    toolbarOverflow.hidePopover();
+    toolbarMore.hidden = true;
+    for (const { control, home } of compactControls) home.append(control);
+  }
+  compactToggle.textContent = value ? "+" : "−";
+  const label = value ? "Expand toolbar" : "Minimize toolbar";
+  compactToggle.setAttribute("aria-label", label);
+  compactToggle.title = label;
+  positionToolbar(toolbarPosition?.x, toolbarPosition?.y);
+}
+
+compactToggle.addEventListener("click", () => setCompact(!palette.classList.contains("compact")));
+
+function layoutCompact() {
+  if (!expanded || compactItems.hidden || !palette.offsetWidth) return;
+  const focus = document.activeElement;
+  const moreHadFocus = focus === toolbarMore;
+  // Measure in the row's actual styles, then move the controls that don't fit.
+  // Moving the existing nodes keeps their values, IDs, and event listeners intact.
+  toolbarMore.hidden = false;
+  compactItems.append(...compactControls.map(({ control }) => control));
+  const rowEnd = compactItems.getBoundingClientRect().right;
+  const fullEnd = rowEnd + toolbarMore.getBoundingClientRect().width + parseFloat(getComputedStyle(compactItems.parentElement).columnGap);
+  const items = [...compactItems.children].filter(control => control.getClientRects().length);
+  if (items.at(-1)?.getBoundingClientRect().right > fullEnd) {
+    toolbarOverflow.append(...items.filter(control => control.getBoundingClientRect().right > rowEnd));
+  } else {
+    toolbarOverflow.hidePopover();
+    toolbarMore.hidden = true;
+  }
+  if (moreHadFocus && toolbarMore.hidden) resizeHandle.focus({ preventScroll: true });
+  else if (focus && document.activeElement !== focus &&
+      (compactItems.contains(focus) || toolbarOverflow.contains(focus))) {
+    const target = toolbarOverflow.contains(focus) && !toolbarOverflow.matches(":popover-open") ? toolbarMore : focus;
+    target.focus({ preventScroll: true });
+  }
+  const available = document.documentElement.clientWidth - toolbarMargin * 2;
+  resizeHandle.setAttribute("aria-valuemin", Math.min(minimumCompactWidth, available));
+  resizeHandle.setAttribute("aria-valuemax", available);
+  resizeHandle.setAttribute("aria-valuenow", palette.offsetWidth);
+}
+
+function positionOverflow() {
+  const { clientWidth, clientHeight } = document.documentElement;
+  const anchor = toolbarMore.getBoundingClientRect();
+  const width = Math.min(420, clientWidth - toolbarMargin * 2);
+  const below = clientHeight - anchor.bottom - toolbarMargin * 2;
+  const above = anchor.top - toolbarMargin * 2;
+  Object.assign(toolbarOverflow.style, {
+    width: width + "px",
+    left: Math.max(toolbarMargin, Math.min(anchor.right - width, clientWidth - width - toolbarMargin)) + "px",
+    top: below >= above ? anchor.bottom + toolbarMargin + "px" : "auto",
+    bottom: below < above ? clientHeight - anchor.top + toolbarMargin + "px" : "auto",
+    maxHeight: Math.max(0, below, above) + "px"
+  });
+}
+
+toolbarOverflow.addEventListener("beforetoggle", event => {
+  if (event.newState === "open") positionOverflow();
+});
+const toolbarObserver = new MutationObserver(records => {
+  if (records.some(record => record.type === "childList" || (record.oldValue !== null) !== record.target.hidden))
+    layoutCompact();
+});
+for (const { control } of compactControls)
+  toolbarObserver.observe(control, { attributeFilter: ["hidden"], attributeOldValue: true });
+for (const label of [byId("status").lastElementChild, byId("toggle"), byId("size-label"), byId("screen-status")])
+  toolbarObserver.observe(label, { childList: true, attributeFilter: ["hidden"], attributeOldValue: true });
+
+function resizeToolbar(width, limit = document.documentElement.clientWidth - toolbarMargin * 2) {
+  compactWidth = Math.min(limit, Math.max(minimumCompactWidth, Math.round(width)));
+  palette.style.setProperty("--compact-width", compactWidth + "px");
+  layoutCompact();
+  positionToolbar(toolbarPosition?.x, toolbarPosition?.y);
+}
+
+resizeHandle.addEventListener("pointerdown", event => {
+  if (resizeDrag || event.button !== 0) return;
+  resizeDrag = { id: event.pointerId, x: event.clientX, width: palette.offsetWidth };
+  resizeHandle.setPointerCapture(event.pointerId);
+  event.preventDefault();
+});
+resizeHandle.addEventListener("pointermove", event => {
+  if (event.pointerId === resizeDrag?.id) {
+    const limit = document.documentElement.clientWidth - palette.offsetLeft - toolbarMargin;
+    resizeToolbar(resizeDrag.width + event.clientX - resizeDrag.x, limit);
+  }
+});
+for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+  resizeHandle.addEventListener(type, event => { if (event.pointerId === resizeDrag?.id) resizeDrag = null; });
+}
+resizeHandle.addEventListener("keydown", event => {
+  const step = event.shiftKey ? 48 : 12;
+  const width = {
+    ArrowLeft: palette.offsetWidth - step, ArrowRight: palette.offsetWidth + step,
+    Home: minimumCompactWidth, End: document.documentElement.clientWidth - toolbarMargin * 2
+  }[event.key];
+  if (width === undefined) return;
+  event.preventDefault();
+  resizeToolbar(width);
+});
 
 async function leaveFullscreen() {
   if (document.fullscreenElement) await document.exitFullscreen();
@@ -576,8 +702,15 @@ async function toggleFullscreen() {
 
 fullscreen.addEventListener("click", toggleFullscreen);
 document.addEventListener("fullscreenchange", () => setExpanded(Boolean(document.fullscreenElement)));
-new ResizeObserver(() => positionToolbar(toolbarPosition?.x, toolbarPosition?.y)).observe(palette);
-window.addEventListener("resize", () => positionToolbar(toolbarPosition?.x, toolbarPosition?.y));
+new ResizeObserver(() => {
+  layoutCompact();
+  positionToolbar(toolbarPosition?.x, toolbarPosition?.y);
+}).observe(palette);
+window.addEventListener("resize", () => {
+  const available = document.documentElement.clientWidth - toolbarMargin * 2;
+  resizeHandle.setAttribute("aria-valuemax", available);
+  positionToolbar(toolbarPosition?.x, toolbarPosition?.y);
+});
 dragHandle.addEventListener("pointerdown", event => {
   if (!expanded || drag || event.button !== 0) return;
   const box = palette.getBoundingClientRect();
@@ -701,6 +834,7 @@ document.addEventListener("visibilitychange", () => {
   touchNavigation = false;
 });
 document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && toolbarOverflow.matches(":popover-open")) return;
   if (event.key === "Escape" && expanded && !document.fullscreenElement) {
     setExpanded(false);
     return;

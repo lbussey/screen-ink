@@ -37,7 +37,12 @@
         <button id="move-toolbar" type="button" aria-label="Move toolbar" title="Drag to move the toolbar, or use the arrow keys" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight">
           <span aria-hidden="true">⠿</span>
         </button>
+        <button id="compact-toggle" type="button" aria-label="Minimize toolbar" title="Minimize toolbar">−</button>
+        <div id="compact-items" hidden></div>
+        <button id="toolbar-more" type="button" popovertarget="toolbar-overflow" aria-label="More toolbar options" title="More toolbar options" hidden>⋯</button>
+        <div id="toolbar-resize" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Toolbar width" aria-keyshortcuts="ArrowLeft ArrowRight Home End" title="Drag to resize, or use the left and right arrow keys" hidden><span aria-hidden="true">↔</span></div>
       </div>
+      <div id="toolbar-overflow" popover role="group" aria-label="More toolbar options"></div>
     <div class="toolbar">
       <div class="tools" role="group" aria-label="Drawing tools">
         <button class="tool" type="button" data-tool="pen" aria-pressed="true"><span aria-hidden="true">✎</span>Pen</button>

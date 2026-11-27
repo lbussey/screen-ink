@@ -13,7 +13,7 @@ ScreenInk lets you annotate a Windows workstation display from a Surface Pro. Th
 
 - **Drawing tools** include a pressure-sensitive pen, lines, arrows, rectangles, ellipses, text, and an eraser. Set stroke width, ink color, and shape fill in the toolbar. To add text, type it first, then tap where it should appear.
 - **Undo**, **Redo**, and **Clear** update the workstation overlay. Clear can be undone.
-- **Full screen** floats the toolbar over the pad. Drag the dotted grip to move it, or focus the grip and use the arrow keys. Choose **Exit full screen** to return.
+- **Full screen** floats the toolbar over the pad. Drag the dotted grip to move it, or focus the grip and use the arrow keys. Select **−** for a single row, then drag the right-hand **↔** grip to change its width (or focus it and use Left/Right). Controls that don't fit are under **More (⋯)**. Select **+** to restore the full toolbar, or **Exit full screen** to return to the normal pad.
 - **Mirror overlay ink** keeps completed annotations visible on the pad and follows changes made on the workstation. The browser remembers this setting. Reloading can restore ink from the current workstation session.
 - **Show screen** takes one snapshot of the selected workstation display and places it behind the drawing area. Turn it off and back on to capture a fresh image. If you switch workstation displays, turn it on again to capture the new display.
 - **Zoom and pan** with two fingers on the pad. Spread or pinch to zoom, and move both fingers together to pan. **Reset zoom** returns to the full display. The screenshot and ink zoom together, and pen strokes still land at the corresponding workstation coordinates.

@@ -31,7 +31,7 @@ button {
 }
 button:hover:not(:disabled) { border-color: #8494aa; }
 button:disabled { opacity: .45; cursor: default; }
-button:focus-visible, input:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
+button:focus-visible, input:focus-visible, #toolbar-resize:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
 .toggle, .pair-input button { background: var(--mint); color: #12281f; border-color: transparent; font-weight: 650; }
 #pair-view { flex: 1; display: grid; place-items: center; padding: 32px 20px; }
 .pair-card {
@@ -119,6 +119,29 @@ footer { display: flex; justify-content: space-between; gap: 10px; color: var(--
   position: sticky; top: 0; z-index: 1; background: #181f2b;
 }
 #floating-header .header-actions { flex: none; margin-left: auto; }
+#compact-toggle { flex: none; width: 36px; padding: 0; }
+.expanded #palette.compact { width: min(var(--compact-width), calc(100% - 16px)); }
+.compact > .toolbar, .compact > .options, .compact #header-actions { display: none; }
+.compact #floating-header { gap: 6px; padding: 5px 6px; border: 0; justify-content: flex-start; }
+.compact #move-toolbar { width: 34px; padding-inline: 0; }
+#compact-items { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; overflow: clip; padding-block: 4px; margin-block: -4px; }
+#compact-items > * { flex: none; }
+#compact-items .text-option { width: 230px; }
+#compact-items #screen-status { white-space: nowrap; }
+#toolbar-more { flex: none; width: 38px; padding: 0; font-size: 20px; }
+#toolbar-resize {
+  display: grid; place-items: center; flex: none; width: 30px; height: 40px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--panel);
+  color: var(--muted); cursor: ew-resize; touch-action: none; user-select: none;
+}
+#toolbar-overflow {
+  position: fixed; inset: auto; margin: 0; padding: 10px;
+  border: 1px solid #4c5a70; border-radius: 12px;
+  background: #181f2b; color: inherit; box-shadow: 0 10px 34px #080c15b3;
+  overflow: auto; overscroll-behavior: contain;
+}
+#toolbar-overflow:popover-open { display: flex; flex-wrap: wrap; align-content: flex-start; align-items: center; gap: 8px; }
+#toolbar-overflow #color-options { flex-wrap: wrap; }
 #move-toolbar { touch-action: none; user-select: none; cursor: grab; flex: none; padding: 3px 13px; }
 #move-toolbar:active { cursor: grabbing; }
 #move-toolbar span { font-size: 25px; line-height: 1; color: var(--muted); }
